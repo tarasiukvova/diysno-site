@@ -167,6 +167,9 @@ a { color: inherit; }
 .line-sum { grid-row: 1; grid-column: 2; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .line-x { grid-row: 1 / span 2; grid-column: 3; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted); font: 500 16px/1 var(--f-body); cursor: pointer; }
 .line-x:hover { color: var(--paper); border-color: var(--muted); }
+.line-tax { grid-column: 1 / span 2; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: 500 13px/1.2 var(--f-body); }
+.line-fop { grid-column: 1; color: var(--muted); font-size: 13px; }
+.tax-hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
 .totals { margin: 0; display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; padding-block: 14px; border-block: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
 .totals div { display: grid; gap: 4px; }
 .totals dt { color: var(--muted); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
@@ -395,6 +398,7 @@ a { color: inherit; }
           <div class="field" id="legal-box" hidden>
             <label for="f-legal">На кого оформити накладну</label>
             <select id="f-legal"></select>
+            <p class="tax-hint" id="tax-hint" hidden>Кошик можна поділити: біля кожного сорту в кошику оберіть ФОП. На кожен ФОП буде окреме замовлення й накладна.</p>
           </div>
           <div class="field">
             <label for="f-comment">Коментар</label>
@@ -511,11 +515,12 @@ a { color: inherit; }
     if (v !== "shop") { $("dock").hidden = true; document.body.classList.remove("has-dock"); }
   }
 
-  var state = { cart: {}, form: { venue: "", city: "", contact: "", phone: "", address: "", comment: "" }, code: "" };
+  var state = { cart: {}, lt: {}, form: { venue: "", city: "", contact: "", phone: "", address: "", comment: "" }, code: "" };
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (saved && typeof saved === "object") {
       if (saved.cart && typeof saved.cart === "object") state.cart = saved.cart;
+      if (saved.lt && typeof saved.lt === "object") state.lt = saved.lt;
       if (saved.form && typeof saved.form === "object") {
         KEEP.forEach(function (k) { if (typeof saved.form[k] === "string") state.form[k] = saved.form[k]; });
       }
@@ -555,7 +560,7 @@ a { color: inherit; }
     saveTimer = setTimeout(function () {
       var keep = {};
       KEEP.forEach(function (k) { keep[k] = state.form[k]; });
-      try { localStorage.setItem(KEY, JSON.stringify({ cart: state.cart, form: keep, code: state.code })); } catch (e) {}
+      try { localStorage.setItem(KEY, JSON.stringify({ cart: state.cart, lt: state.lt, form: keep, code: state.code })); } catch (e) {}
     }, 300);
   }
 
@@ -656,11 +661,20 @@ a { color: inherit; }
     if (t.bottles) p.push(nf.format(t.bottles) + " " + bottleWord(t.bottles));
     return p.join(" · ");
   }
-  function lineHtml(x, removable) {
+  // кілька ФОП у закладу: біля кожного сорту можна обрати, на кого накладна; кошик ділиться на окремі замовлення
+  var LEGALS = [], LEGAL_DEF = "";
+  function splitOn() { return LEGALS.length > 1 && !editN; }
+  function legalName(t) { var x = LEGALS.filter(function (l) { return l.t === t; })[0]; return x ? x.name : ""; }
+  function initials(n) { return String(n).replace(/^((?:ФОП|ТОВ)\s+\S+)\s+(\S)\S*(?:\s+(\S)\S*)?$/, function (m, s, i1, i2) { return s + " " + i1 + "." + (i2 ? " " + i2 + "." : ""); }); }
+  function taxOf(id) { var t = state.lt[id]; return t && legalName(t) ? t : ($("f-legal").value || LEGAL_DEF); }
+  function lineHtml(x, removable, fop) {
+    var tax = removable && splitOn()
+      ? '<select class="line-tax" data-lt="' + esc(x.id) + '" aria-label="На кого накладна: ' + esc(x.name) + '">' + LEGALS.map(function (l) { return '<option value="' + esc(l.t) + '"' + (l.t === taxOf(x.id) ? " selected" : "") + ">Накладна: " + esc(initials(l.name)) + "</option>"; }).join("") + "</select>"
+      : "";
     return '<li class="line"><span class="line-name">' + esc(x.name) + "</span>" +
       '<span class="line-sum">' + money(x.sum) + "</span>" +
       (removable ? '<button type="button" class="line-x" data-x="' + esc(x.id) + '" aria-label="Прибрати ' + esc(x.name) + '">×</button>' : "") +
-      '<span class="line-det">' + detail(x) + "</span></li>";
+      '<span class="line-det">' + detail(x) + "</span>" + (fop ? '<span class="line-fop">Накладна на: ' + esc(fop) + "</span>" : "") + tax + "</li>";
   }
 
   var mode = "compose";
@@ -684,13 +698,25 @@ a { color: inherit; }
     $("lines").innerHTML = it.length
       ? it.map(function (x) { return lineHtml(x, true); }).join("")
       : '<li class="empty">Поки порожньо. Додайте пиво кнопкою «+» біля потрібної позиції.</li>';
+    var th = $("tax-hint");
+    if (th) th.hidden = !(splitOn() && it.length > 1);
     $("t-kegs").textContent = nf.format(t.kegs);
     $("t-liters").textContent = nf.format(t.liters);
     $("t-bottles").textContent = nf.format(t.bottles);
     $("t-bottles-box").hidden = t.bottles === 0;
     $("t-sum").textContent = money(t.sum);
     var sh = $("ship");
-    if (t.kegs > 0) {
+    var gk = {}, gl = [];
+    if (splitOn()) it.forEach(function (x) { var tx = taxOf(x.id); if (!(tx in gk)) { gk[tx] = 0; gl.push(tx); } gk[tx] += x.kegs; });
+    if (t.kegs > 0 && gl.length > 1) {
+      // кошик ділиться між ФОП: кожен ФОП — окрема відправка, безкоштовна доставка рахується на кожну окремо
+      var allFree = gl.every(function (tx) { return gk[tx] >= FREE; });
+      sh.textContent = "Кошик піде " + gl.length + " відправками: " + gl.map(function (tx) {
+        return initials(legalName(tx)) + ", " + gk[tx] + " " + kegWord(gk[tx]) + ", доставка " + (gk[tx] >= FREE ? "за наш рахунок" : "за рахунок закладу");
+      }).join("; ") + ". Безкоштовна доставка рахується на кожну відправку окремо, від " + FREE + " кегів.";
+      sh.classList.toggle("free", allFree);
+      sh.hidden = false;
+    } else if (t.kegs > 0) {
       var free = t.kegs >= FREE;
       sh.textContent = free ? "Доставка Новою поштою — за наш рахунок." : "Доставка Новою поштою — за рахунок закладу, за тарифом перевізника. Від " + FREE + " кегів у замовленні доставку оплачуємо ми.";
       sh.classList.toggle("free", free);
@@ -705,6 +731,12 @@ a { color: inherit; }
     $("dock").hidden = !show;
     document.body.classList.toggle("has-dock", show);
   }
+  $("lines").addEventListener("change", function (e) {
+    var s = e.target.closest("select[data-lt]");
+    if (!s) return;
+    state.lt[s.getAttribute("data-lt")] = s.value;
+    update();
+  });
   $("lines").addEventListener("click", function (e) {
     var x = e.target.closest("button[data-x]");
     if (x) setCount(x.getAttribute("data-x"), 0);
@@ -770,11 +802,14 @@ a { color: inherit; }
   }
   function renderLegals(c) {
     var box = $("legal-box"), sel = $("f-legal"), list = c && c.legals ? c.legals : [];
+    LEGALS = list.length > 1 ? list : [];
+    LEGAL_DEF = c && c.legal ? c.legal : (list[0] ? list[0].t : "");
     box.hidden = list.length < 2;
     if (list.length < 2) { sel.innerHTML = ""; return; }
     var cur = sel.value || c.legal || list[0].t;
     sel.innerHTML = list.map(function (x) { return '<option value="' + esc(x.t) + '"' + (x.t === cur ? " selected" : "") + ">" + esc(x.name) + "</option>"; }).join("");
   }
+  $("f-legal").addEventListener("change", function () { if (splitOn()) { state.lt = {}; update(); } });
   function renderPoints(points) {
     var box = $("points");
     var list = (points || []).filter(function (p) { return p; });
@@ -985,11 +1020,17 @@ a { color: inherit; }
     }
     if (!API) { showErrors(["Сторінку ще не підключено до бази замовлень."]); return; }
     var it = items(), t = totals(it), f = state.form;
+    var split = splitOn(), groups = {}, gOrder = [];
+    if (split) it.forEach(function (x) { var tx = taxOf(x.id); if (!groups[tx]) { groups[tx] = []; gOrder.push(tx); } groups[tx].push({ id: x.id, qty: x.qty }); });
     var payload = {
       client: state.code, venue: f.venue.trim(), city: f.city.trim(), contact: f.contact.trim(), phone: f.phone.trim(),
       address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value, taxId: $("legal-box").hidden ? "" : $("f-legal").value,
       items: it.map(function (x) { return { id: x.id, qty: x.qty }; })
     };
+    if (split && gOrder.length > 1) payload.parts = gOrder.map(function (tx) { return { taxId: tx, items: groups[tx] }; });
+    else if (split && gOrder.length === 1) payload.taxId = gOrder[0];
+    var fopOf = {};
+    if (split && gOrder.length > 1) it.forEach(function (x) { fopOf[x.id] = legalName(taxOf(x.id)); });
     var btn = $("submit"), wasEdit = editN;
     if (wasEdit) { payload.a = "my"; payload.act = "edit"; payload.n = wasEdit; }
     sending = true;
@@ -1006,9 +1047,9 @@ a { color: inherit; }
         }
         if (validCode(j.code)) state.code = j.code;
         editN = 0;
-        $("done-num").textContent = "№ " + j.num;
+        $("done-num").textContent = j.nums && j.nums.length > 1 ? j.nums.map(function (n) { return "№ " + n; }).join(" і ") : "№ " + j.num;
         $("done-text").textContent = (wasEdit ? "Зміни збережено. " : "Замовлення записано. ") + (j.notice || serverNotice || "Менеджер зв'яжеться з вами для підтвердження.");
-        $("done-lines").innerHTML = it.map(function (x) { return lineHtml(x, false); }).join("");
+        $("done-lines").innerHTML = it.map(function (x) { return lineHtml(x, false, fopOf[x.id]); }).join("");
         $("done-sum").textContent = summary(t) + " — " + money(typeof j.sum === "number" ? j.sum : t.sum);
         var dl = $("done-link");
         if (j.link && j.isNew) {
@@ -1016,6 +1057,7 @@ a { color: inherit; }
           dl.hidden = false;
         } else dl.hidden = true;
         state.cart = {};
+        state.lt = {};
         setField("comment", "");
         loadCatalog(true);
         mode = "done";
