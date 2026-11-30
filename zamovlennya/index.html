@@ -170,6 +170,13 @@ a { color: inherit; }
 .line-tax { grid-column: 1 / span 2; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: 500 13px/1.2 var(--f-body); }
 .line-fop { grid-column: 1; color: var(--muted); font-size: 13px; }
 .tax-hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.alloc { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.alloc-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.alloc-row .line-tax { flex: 1; min-width: 0; width: auto; }
+.alloc-q { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
+.alloc-q b { min-width: 18px; text-align: center; }
+.alloc-q button { width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: 500 15px/1 var(--f-body); cursor: pointer; }
+.alloc-add { justify-self: start; padding: 0; border: 0; background: none; color: var(--mustard); font: 500 13px/1.3 var(--f-body); text-decoration: underline; cursor: pointer; }
 .totals { margin: 0; display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; padding-block: 14px; border-block: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
 .totals div { display: grid; gap: 4px; }
 .totals dt { color: var(--muted); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
@@ -398,7 +405,7 @@ a { color: inherit; }
           <div class="field" id="legal-box" hidden>
             <label for="f-legal">На кого оформити накладну</label>
             <select id="f-legal"></select>
-            <p class="tax-hint" id="tax-hint" hidden>Кошик можна поділити: біля кожного сорту в кошику оберіть ФОП. На кожен ФОП буде окреме замовлення й накладна.</p>
+            <p class="tax-hint" id="tax-hint" hidden>Кошик можна поділити: біля кожного сорту в кошику оберіть ФОП, а кеги одного сорту можна розділити між кількома ФОП. На кожен ФОП буде окреме замовлення й накладна.</p>
           </div>
           <div class="field">
             <label for="f-comment">Коментар</label>
@@ -515,12 +522,13 @@ a { color: inherit; }
     if (v !== "shop") { $("dock").hidden = true; document.body.classList.remove("has-dock"); }
   }
 
-  var state = { cart: {}, lt: {}, form: { venue: "", city: "", contact: "", phone: "", address: "", comment: "" }, code: "" };
+  var state = { cart: {}, lt: {}, la: {}, form: { venue: "", city: "", contact: "", phone: "", address: "", comment: "" }, code: "" };
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (saved && typeof saved === "object") {
       if (saved.cart && typeof saved.cart === "object") state.cart = saved.cart;
       if (saved.lt && typeof saved.lt === "object") state.lt = saved.lt;
+      if (saved.la && typeof saved.la === "object") state.la = saved.la;
       if (saved.form && typeof saved.form === "object") {
         KEEP.forEach(function (k) { if (typeof saved.form[k] === "string") state.form[k] = saved.form[k]; });
       }
@@ -560,7 +568,7 @@ a { color: inherit; }
     saveTimer = setTimeout(function () {
       var keep = {};
       KEEP.forEach(function (k) { keep[k] = state.form[k]; });
-      try { localStorage.setItem(KEY, JSON.stringify({ cart: state.cart, lt: state.lt, form: keep, code: state.code })); } catch (e) {}
+      try { localStorage.setItem(KEY, JSON.stringify({ cart: state.cart, lt: state.lt, la: state.la, form: keep, code: state.code })); } catch (e) {}
     }, 300);
   }
 
@@ -667,10 +675,36 @@ a { color: inherit; }
   function legalName(t) { var x = LEGALS.filter(function (l) { return l.t === t; })[0]; return x ? x.name : ""; }
   function initials(n) { return String(n).replace(/^((?:ФОП|ТОВ)\s+\S+)\s+(\S)\S*(?:\s+(\S)\S*)?$/, function (m, s, i1, i2) { return s + " " + i1 + "." + (i2 ? " " + i2 + "." : ""); }); }
   function taxOf(id) { var t = state.lt[id]; return t && legalName(t) ? t : ($("f-legal").value || LEGAL_DEF); }
+  // кеги одного сорту можна розділити між ФОП: основний ФОП бере решту, додаткові частини — у state.la[id] = [{t, q}]
+  function extras(id) { var a = state.la[id]; return Array.isArray(a) ? a.filter(function (c) { return c && legalName(c.t) && c.q > 0; }) : []; }
+  function normAlloc(id) {
+    var n = state.cart[id] || 0, s = 0, out = [];
+    extras(id).forEach(function (c) { var q = Math.min(Math.floor(c.q), n - 1 - s); if (q > 0) { out.push({ t: c.t, q: q }); s += q; } });
+    if (out.length) state.la[id] = out; else delete state.la[id];
+    return out;
+  }
+  function allocOf(id) {
+    var ex = splitOn() ? normAlloc(id) : [], s = 0;
+    ex.forEach(function (c) { s += c.q; });
+    return [{ t: taxOf(id), q: (state.cart[id] || 0) - s }].concat(ex);
+  }
+  function fopText(id) {
+    var al = allocOf(id);
+    return al.length > 1 ? al.map(function (c) { return initials(legalName(c.t)) + " — " + c.q + " " + kegWord(c.q); }).join("; ") : legalName(al[0].t);
+  }
+  function legalOpts(sel, bare) { return LEGALS.map(function (l) { return '<option value="' + esc(l.t) + '"' + (l.t === sel ? " selected" : "") + ">" + (bare ? "" : "Накладна: ") + esc(initials(l.name)) + "</option>"; }).join(""); }
   function lineHtml(x, removable, fop) {
-    var tax = removable && splitOn()
-      ? '<select class="line-tax" data-lt="' + esc(x.id) + '" aria-label="На кого накладна: ' + esc(x.name) + '">' + LEGALS.map(function (l) { return '<option value="' + esc(l.t) + '"' + (l.t === taxOf(x.id) ? " selected" : "") + ">Накладна: " + esc(initials(l.name)) + "</option>"; }).join("") + "</select>"
-      : "";
+    var tax = "";
+    if (removable && splitOn()) {
+      var al = allocOf(x.id), many = al.length > 1;
+      tax = '<div class="alloc">' + al.map(function (c, i) {
+        var sel = '<select class="line-tax" ' + (i ? 'data-ct="' + esc(x.id) + '" data-i="' + (i - 1) + '"' : 'data-lt="' + esc(x.id) + '"') + ' aria-label="На кого накладна: ' + esc(x.name) + '">' + legalOpts(c.t, many) + "</select>";
+        var q = !many ? "" : i
+          ? '<span class="alloc-q"><button type="button" data-cq="-1" data-id="' + esc(x.id) + '" data-i="' + (i - 1) + '" aria-label="Менше">−</button><b>' + c.q + '</b><button type="button" data-cq="1" data-id="' + esc(x.id) + '" data-i="' + (i - 1) + '" aria-label="Більше">+</button><button type="button" data-cx="' + esc(x.id) + '" data-i="' + (i - 1) + '" aria-label="Прибрати частину">×</button></span>'
+          : '<span class="alloc-q"><b>' + c.q + "</b> " + kegWord(c.q) + "</span>";
+        return '<div class="alloc-row">' + sel + q + "</div>";
+      }).join("") + (x.qty > al.length && al.length < LEGALS.length ? '<button type="button" class="alloc-add" data-split="' + esc(x.id) + '">Частину кегів — на інший ФОП</button>' : "") + "</div>";
+    }
     return '<li class="line"><span class="line-name">' + esc(x.name) + "</span>" +
       '<span class="line-sum">' + money(x.sum) + "</span>" +
       (removable ? '<button type="button" class="line-x" data-x="' + esc(x.id) + '" aria-label="Прибрати ' + esc(x.name) + '">×</button>' : "") +
@@ -699,7 +733,7 @@ a { color: inherit; }
       ? it.map(function (x) { return lineHtml(x, true); }).join("")
       : '<li class="empty">Поки порожньо. Додайте пиво кнопкою «+» біля потрібної позиції.</li>';
     var th = $("tax-hint");
-    if (th) th.hidden = !(splitOn() && it.length > 1);
+    if (th) th.hidden = !(splitOn() && (it.length > 1 || t.kegs > 1));
     $("t-kegs").textContent = nf.format(t.kegs);
     $("t-liters").textContent = nf.format(t.liters);
     $("t-bottles").textContent = nf.format(t.bottles);
@@ -707,7 +741,7 @@ a { color: inherit; }
     $("t-sum").textContent = money(t.sum);
     var sh = $("ship");
     var gk = {}, gl = [];
-    if (splitOn()) it.forEach(function (x) { var tx = taxOf(x.id); if (!(tx in gk)) { gk[tx] = 0; gl.push(tx); } gk[tx] += x.kegs; });
+    if (splitOn()) it.forEach(function (x) { if (x.unit !== "keg") return; allocOf(x.id).forEach(function (c) { if (!(c.q > 0)) return; if (!(c.t in gk)) { gk[c.t] = 0; gl.push(c.t); } gk[c.t] += c.q; }); });
     if (t.kegs > 0 && gl.length > 1) {
       // кошик ділиться між ФОП: кожен ФОП — окрема відправка, безкоштовна доставка рахується на кожну окремо
       var allFree = gl.every(function (tx) { return gk[tx] >= FREE; });
@@ -735,6 +769,31 @@ a { color: inherit; }
     var s = e.target.closest("select[data-lt]");
     if (!s) return;
     state.lt[s.getAttribute("data-lt")] = s.value;
+    update();
+  });
+  $("lines").addEventListener("change", function (e) {
+    var s = e.target.closest("select[data-ct]");
+    if (!s) return;
+    var ex = extras(s.getAttribute("data-ct")), i = Number(s.getAttribute("data-i"));
+    if (ex[i]) { ex[i].t = s.value; state.la[s.getAttribute("data-ct")] = ex; }
+    update();
+  });
+  $("lines").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-split], button[data-cq], button[data-cx]");
+    if (!b) return;
+    var id = b.getAttribute("data-split") || b.getAttribute("data-cx") || b.getAttribute("data-id"), ex = extras(id), i = Number(b.getAttribute("data-i"));
+    if (b.hasAttribute("data-split")) {
+      var used = [taxOf(id)].concat(ex.map(function (c) { return c.t; }));
+      var free = LEGALS.filter(function (l) { return used.indexOf(l.t) < 0; })[0] || LEGALS[0];
+      ex.push({ t: free.t, q: 1 });
+    } else if (b.hasAttribute("data-cx")) ex.splice(i, 1);
+    else if (ex[i]) {
+      var s = 0; ex.forEach(function (c) { s += c.q; });
+      var d = Number(b.getAttribute("data-cq"));
+      if (d > 0 && s + 1 > (state.cart[id] || 0) - 1) return;
+      ex[i].q += d;
+    }
+    state.la[id] = ex;
     update();
   });
   $("lines").addEventListener("click", function (e) {
@@ -1021,7 +1080,7 @@ a { color: inherit; }
     if (!API) { showErrors(["Сторінку ще не підключено до бази замовлень."]); return; }
     var it = items(), t = totals(it), f = state.form;
     var split = splitOn(), groups = {}, gOrder = [];
-    if (split) it.forEach(function (x) { var tx = taxOf(x.id); if (!groups[tx]) { groups[tx] = []; gOrder.push(tx); } groups[tx].push({ id: x.id, qty: x.qty }); });
+    if (split) it.forEach(function (x) { allocOf(x.id).forEach(function (c) { if (!(c.q > 0)) return; if (!groups[c.t]) { groups[c.t] = []; gOrder.push(c.t); } groups[c.t].push({ id: x.id, qty: c.q }); }); });
     var payload = {
       client: state.code, venue: f.venue.trim(), city: f.city.trim(), contact: f.contact.trim(), phone: f.phone.trim(),
       address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value, taxId: $("legal-box").hidden ? "" : $("f-legal").value,
@@ -1030,7 +1089,7 @@ a { color: inherit; }
     if (split && gOrder.length > 1) payload.parts = gOrder.map(function (tx) { return { taxId: tx, items: groups[tx] }; });
     else if (split && gOrder.length === 1) payload.taxId = gOrder[0];
     var fopOf = {};
-    if (split && gOrder.length > 1) it.forEach(function (x) { fopOf[x.id] = legalName(taxOf(x.id)); });
+    if (split && gOrder.length > 1) it.forEach(function (x) { fopOf[x.id] = fopText(x.id); });
     var btn = $("submit"), wasEdit = editN;
     if (wasEdit) { payload.a = "my"; payload.act = "edit"; payload.n = wasEdit; }
     sending = true;
@@ -1058,6 +1117,7 @@ a { color: inherit; }
         } else dl.hidden = true;
         state.cart = {};
         state.lt = {};
+        state.la = {};
         setField("comment", "");
         loadCatalog(true);
         mode = "done";
