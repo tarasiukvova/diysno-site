@@ -179,9 +179,9 @@ a { color: inherit; }
 .field { display: grid; gap: 5px; min-width: 0; }
 .field label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
 .field label i { color: var(--mustard); font-style: normal; }
-.field input, .field textarea { width: 100%; min-width: 0; padding: 10px 12px; background: var(--ink); color: var(--paper); border: 1px solid var(--line); border-radius: 8px; font: 400 15px/1.4 var(--f-body); }
+.field input, .field textarea, .field select { width: 100%; min-width: 0; padding: 10px 12px; background: var(--ink); color: var(--paper); border: 1px solid var(--line); border-radius: 8px; font: 400 15px/1.4 var(--f-body); }
 .field textarea { resize: vertical; min-height: 64px; }
-.field input:focus, .field textarea:focus { outline: none; border-color: var(--mustard); }
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--mustard); }
 .field.bad input { border-color: var(--warn); }
 .errors { margin: 0; padding: 0; list-style: none; color: var(--warn); font-size: 13px; display: grid; gap: 2px; }
 .btn { text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 13px 16px; border: 0; border-radius: 10px; background: var(--mustard); color: var(--ink); font: 600 14px/1.2 var(--f-display); letter-spacing: 0.02em; cursor: pointer; }
@@ -391,6 +391,10 @@ a { color: inherit; }
             <label for="f-address">Доставка</label>
             <input id="f-address" data-f="address" autocomplete="street-address" placeholder="Відділення Нової пошти або адреса">
             <div class="points" id="points" hidden></div>
+          </div>
+          <div class="field" id="legal-box" hidden>
+            <label for="f-legal">На кого оформити накладну</label>
+            <select id="f-legal"></select>
           </div>
           <div class="field">
             <label for="f-comment">Коментар</label>
@@ -764,6 +768,13 @@ a { color: inherit; }
     });
     return { items: out, any: any, full: full };
   }
+  function renderLegals(c) {
+    var box = $("legal-box"), sel = $("f-legal"), list = c && c.legals ? c.legals : [];
+    box.hidden = list.length < 2;
+    if (list.length < 2) { sel.innerHTML = ""; return; }
+    var cur = sel.value || c.legal || list[0].t;
+    sel.innerHTML = list.map(function (x) { return '<option value="' + esc(x.t) + '"' + (x.t === cur ? " selected" : "") + ">" + esc(x.name) + "</option>"; }).join("");
+  }
   function renderPoints(points) {
     var box = $("points");
     var list = (points || []).filter(function (p) { return p; });
@@ -839,6 +850,7 @@ a { color: inherit; }
       Object.keys(o.items).forEach(function (id) { if (o.items[id] > 0 && byId[id]) state.cart[id] = Math.min(o.items[id], maxOf(id) || o.items[id]); });
       setField("address", o.address || state.form.address || "");
       setField("comment", o.comment || "");
+      if (o.legal && $("f-legal").querySelector('option[value="' + o.legal + '"]')) $("f-legal").value = o.legal;
       backToCompose();
       showErrors([]);
       renderMy();
@@ -887,6 +899,7 @@ a { color: inherit; }
     LAST = j.client && j.client.last ? j.client.last : null;
     $("repeat").hidden = !lastItems().any;
     renderPoints(j.client ? j.client.points : []);
+    renderLegals(j.client);
     OPEN = j.open !== false;
     serverNotice = j.notice || "";
     var pc = $("promo-cycle");
@@ -974,7 +987,7 @@ a { color: inherit; }
     var it = items(), t = totals(it), f = state.form;
     var payload = {
       client: state.code, venue: f.venue.trim(), city: f.city.trim(), contact: f.contact.trim(), phone: f.phone.trim(),
-      address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value,
+      address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value, taxId: $("legal-box").hidden ? "" : $("f-legal").value,
       items: it.map(function (x) { return { id: x.id, qty: x.qty }; })
     };
     var btn = $("submit"), wasEdit = editN;
