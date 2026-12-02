@@ -170,6 +170,13 @@ a { color: inherit; }
 .line-tax { grid-column: 1 / span 2; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: 500 13px/1.2 var(--f-body); }
 .line-fop { grid-column: 1; color: var(--muted); font-size: 13px; }
 .tax-hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.pay { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
+.pay legend { padding: 0; margin-bottom: 5px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.pay-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; background: var(--ink); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.pay-opt:has(input:checked) { border-color: var(--mustard); background: var(--ink-3); }
+.pay-opt input { margin: 3px 0 0; accent-color: var(--mustard); flex: none; }
+.pay-opt span { display: grid; gap: 1px; font-size: 15px; line-height: 1.35; }
+.pay-opt small { color: var(--muted); font-size: 13px; }
 .alloc { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .alloc-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .alloc-row .line-tax { flex: 1; min-width: 0; width: auto; }
@@ -407,6 +414,11 @@ a { color: inherit; }
             <select id="f-legal"></select>
             <p class="tax-hint" id="tax-hint" hidden>Кошик можна поділити: біля кожного сорту в кошику оберіть ФОП, а кеги одного сорту можна розділити між кількома ФОП. На кожен ФОП буде окреме замовлення й накладна.</p>
           </div>
+          <fieldset class="pay" id="pay-box">
+            <legend>Оплата</legend>
+            <label class="pay-opt"><input type="radio" name="pay" value="acc" checked><span>На рахунок ФОП<small>безготівково, за рахунком</small></span></label>
+            <label class="pay-opt"><input type="radio" name="pay" value="other"><span>Інший спосіб<small>узгодимо з менеджером</small></span></label>
+          </fieldset>
           <div class="field">
             <label for="f-comment">Коментар</label>
             <textarea id="f-comment" data-f="comment" rows="2" placeholder="Коли потрібна відправка, інші побажання"></textarea>
@@ -869,6 +881,18 @@ a { color: inherit; }
     sel.innerHTML = list.map(function (x) { return '<option value="' + esc(x.t) + '"' + (x.t === cur ? " selected" : "") + ">" + esc(x.name) + "</option>"; }).join("");
   }
   $("f-legal").addEventListener("change", function () { if (splitOn()) { state.lt = {}; update(); } });
+  // Оплата: «на рахунок» або «інший спосіб». За замовчуванням — як звично для закладу (приходить із сервера).
+  var PAY_DEF = "acc", payTouched = false;
+  function setPay(v) {
+    v = v === "other" ? "other" : "acc";
+    var r = form.querySelector('input[name="pay"][value="' + v + '"]');
+    if (r) r.checked = true;
+  }
+  function getPay() {
+    var r = form.querySelector('input[name="pay"]:checked');
+    return r && r.value === "other" ? "other" : "acc";
+  }
+  $("pay-box").addEventListener("change", function () { payTouched = true; });
   function renderPoints(points) {
     var box = $("points");
     var list = (points || []).filter(function (p) { return p; });
@@ -916,7 +940,7 @@ a { color: inherit; }
   }
   function leaveEdit(clear) {
     editN = 0;
-    if (clear) { state.cart = {}; setField("comment", ""); }
+    if (clear) { state.cart = {}; setField("comment", ""); payTouched = false; setPay(PAY_DEF); }
     renderMy();
     update();
   }
@@ -945,6 +969,8 @@ a { color: inherit; }
       setField("address", o.address || state.form.address || "");
       setField("comment", o.comment || "");
       if (o.legal && $("f-legal").querySelector('option[value="' + o.legal + '"]')) $("f-legal").value = o.legal;
+      setPay(o.pay || PAY_DEF);
+      payTouched = true;
       backToCompose();
       showErrors([]);
       renderMy();
@@ -994,6 +1020,8 @@ a { color: inherit; }
     $("repeat").hidden = !lastItems().any;
     renderPoints(j.client ? j.client.points : []);
     renderLegals(j.client);
+    PAY_DEF = j.client && j.client.pay === "other" ? "other" : "acc";
+    if (!payTouched && !editN) setPay(PAY_DEF);
     OPEN = j.open !== false;
     serverNotice = j.notice || "";
     var pc = $("promo-cycle");
@@ -1083,7 +1111,7 @@ a { color: inherit; }
     if (split) it.forEach(function (x) { allocOf(x.id).forEach(function (c) { if (!(c.q > 0)) return; if (!groups[c.t]) { groups[c.t] = []; gOrder.push(c.t); } groups[c.t].push({ id: x.id, qty: c.q }); }); });
     var payload = {
       client: state.code, venue: f.venue.trim(), city: f.city.trim(), contact: f.contact.trim(), phone: f.phone.trim(),
-      address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value, taxId: $("legal-box").hidden ? "" : $("f-legal").value,
+      address: f.address.trim(), comment: f.comment.trim(), hp: $("f-site").value, taxId: $("legal-box").hidden ? "" : $("f-legal").value, pay: getPay(),
       items: it.map(function (x) { return { id: x.id, qty: x.qty }; })
     };
     if (split && gOrder.length > 1) payload.parts = gOrder.map(function (tx) { return { taxId: tx, items: groups[tx] }; });
@@ -1119,6 +1147,7 @@ a { color: inherit; }
         state.lt = {};
         state.la = {};
         setField("comment", "");
+        payTouched = false;
         loadCatalog(true);
         mode = "done";
         $("compose").hidden = true;
